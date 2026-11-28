@@ -1,7 +1,8 @@
 // Head masks: every face in view is covered by a mask that follows the person's head
 // and tilts with it. Pick one with "mask": a glowing jack-o-lantern, skull, pig, ghost,
-// alien, black cat, fox, robot, sun, moon, or a giant eyeball that stares at you. Or a
-// mask made from the camera image: a black hole swallowing the head, a kaleidoscope of
+// alien, black cat, fox, robot, sun, moon, a giant eyeball that stares at you, or the
+// ivory Guy Fawkes mask worn by Anonymous, with rosy cheeks and a curled mustache. Or pick
+// a mask made from the camera image: a black hole swallowing the head, a kaleidoscope of
 // the face, a crystal ball, a disco ball reflecting the room, or anonymous pixels.
 // "multiply" leaves the real head alone and surrounds it with small copies of it.
 //
@@ -15,13 +16,14 @@
 // The defaults reach from just below the chin to about one face height above the brows.
 // Masks made from the camera image map head-space points back to the image with headToUv().
 
-uniform float mask;   // @choice glass|pixelate|blackhole|multiply|kaleidoscope|disco|pumpkin|skull|pig|ghost|alien|cat|fox|robot|sun|moon|eyeball
+uniform float mask;   // @choice glass|pixelate|blackhole|multiply|kaleidoscope|disco|pumpkin|skull|pig|ghost|alien|cat|fox|robot|sun|moon|eyeball|guy-fawkes
                       // Which mask covers the faces. Glass (the default), pixelate, blackhole, multiply, kaleidoscope and disco are made from the camera image:
                       // blackhole swirls the room into a dark hole, kaleidoscope folds the person's
                       // own face, glass shows the room upside down in a crystal ball, disco reflects
                       // bits of the room in mirror tiles, pixelate hides the face behind big pixels.
                       // Multiply is different: the real head stays visible and copies of it circle
-                      // around it (see "heads").
+                      // around it (see "heads"). Guy Fawkes is the smiling white mask with a
+                      // curled black mustache and pointed goatee.
 uniform float size;   // @param 1 3 2 Mask size compared with the detected face. At 2 the mask covers the
                       // whole head including hair and ears; lower values let the real head show around it.
 uniform float lift;   // @param 0 0.6 0.3 Moves the mask up from the face toward the top of the head, in face
@@ -30,12 +32,14 @@ uniform float lift;   // @param 0 0.6 0.3 Moves the mask up from the face toward
 uniform float glow;   // @param 0 1 0.6 The mask's light: pumpkin candle, skull embers, glowing eyes (alien,
                       // cat, robot, fox, eyeball), sun and moon halo, ghost aura, pig blush, the black
                       // hole's bright ring, glass highlights, disco sparkles, kaleidoscope colour boost,
-                      // a different colour tint on each copy of the multiply mask.
-                      // 0 = none. Pixelate ignores it.
+                      // a different colour tint on each copy of the multiply mask. At 0 these accents
+                      // are off. For Guy Fawkes,
+                      // 0 keeps the cheeks softly pink and 1 makes them rosier. Pixelate ignores it.
 uniform float detail; // @param 0 1 0.5 Shading and fine detail: ribs, shadows, outlines, veins in the eyeball,
                       // tile gaps on the disco ball, the gold rim of the kaleidoscope, how hard the black
-                      // hole swirls, the light rim around each copy of the multiply mask. For pixelate:
-                      // 0 = 4 huge pixels across, 1 = 16 smaller ones.
+                      // hole swirls, the light rim around each copy of the multiply mask. For Guy Fawkes,
+                      // 0 gives a flat face and 1 deepens the shading around the nose and edges.
+                      // For pixelate: 0 = 4 huge pixels across, 1 = 16 smaller ones.
 uniform float opaqueness; // @param 0 1 1 How solid the masks are at a given eff_int. At 1 the masks are
                           // solid from eff_int 0.1 up; at 0.7 from 0.37 up; at 0 the opacity equals eff_int
                           // (see-through at low intensity). They always vanish at eff_int 0.
@@ -400,6 +404,35 @@ vec4 eyeball(vec2 p, float aa) {   // the pupil looks toward the middle of the v
     return vec4(col, fill(r - 0.85, aa));
 }
 
+vec4 guyFawkes(vec2 p, float aa) {
+    vec2 m = vec2(abs(p.x), p.y);
+    float jaw = mix(0.66, 1.0, smoothstep(-0.87, -0.27, p.y));
+    float face = sdEllipse(vec2(p.x / jaw, p.y - 0.04), vec2(0.72, 0.96));
+
+    // Mirror the brows and mustache, bending each stroke before tapering its ends.
+    float bx = m.x - 0.31;
+    float brow = sdEllipse(vec2(bx, p.y - 0.37 + 2.2 * bx * bx + 0.20 * bx), vec2(0.25, 0.043));
+    float eye = sdEllipse(rot(-0.13) * (m - vec2(0.30, 0.15)), vec2(0.185, 0.064));
+    float mx = m.x - 0.22;
+    float mustache = sdEllipse(vec2(mx, p.y + 0.32 - mx * (1.9 * mx + 0.15)), vec2(0.25, 0.052));
+    float smile = sdEllipse(vec2(p.x, p.y + 0.48 - 0.75 * p.x * p.x), vec2(0.39, 0.022));
+    float goatee = sdTriangle(p, vec2(-0.10, -0.56), vec2(0.10, -0.56), vec2(0.0, -0.87)) - 0.008;
+
+    vec3 col = vec3(1.0, 0.97, 0.90) * mix(1.0, ball(p, vec2(0.0, 0.06), 1.0), detail * 0.65);
+    col *= 1.0 - 0.28 * detail * smoothstep(-0.13, 0.0, face);
+    vec2 cheek = (m - vec2(0.43, -0.13)) / vec2(0.19, 0.14);
+    float blush = 1.0 - smoothstep(0.0, 1.0, dot(cheek, cheek));
+    col = mix(col, vec3(0.94, 0.34, 0.40), (0.40 + 0.45 * glow) * blush);
+
+    float nose = sdEllipse(p - vec2(0.0, -0.03), vec2(0.12, 0.22));
+    float nostril = sdEllipse(rot(0.25) * (m - vec2(0.074, -0.20)), vec2(0.053, 0.019));
+    col *= 1.0 - detail * 0.28 * fill(abs(nose) - 0.025, aa) * smoothstep(0.035, 0.1, m.x);
+    col = mix(col, vec3(0.23, 0.15, 0.13), (0.35 + 0.65 * detail) * fill(nostril, aa));
+    float ink = min(min(brow, eye), min(mustache, min(smile, goatee)));
+    col = mix(col, vec3(0.055, 0.038, 0.033), fill(ink, aa));
+    return vec4(col, fill(face, aa));
+}
+
 vec4 blackhole(vec2 p, float aa) {
     float r = length(p);
     float t = clamp((r - 0.42) / 0.53, 0.0, 1.0);     // 0 at the horizon, 1 at the outer edge
@@ -537,6 +570,7 @@ vec4 effect(vec2 uv) {
         else if (kind == 14) mk = sun(p, aa);
         else if (kind == 15) mk = moon(p, aa);
         else if (kind == 16) mk = eyeball(p, aa);
+        else if (kind == 17) mk = guyFawkes(p, aa);
         else mk = glass(p, aa);
         col = mix(col, mk.rgb, mk.a * h.w * opacity);
     }
