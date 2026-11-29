@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VR Visuals Harness</title>
-<style>
+<style id="harnessStyle">
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
                font: 13px/1.4 system-ui, sans-serif; color: #eee; }
   #out { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -15,6 +15,10 @@
   }
   body.call-mode:not(.show-ui) #panel,
   body.call-mode:not(.show-ui) #version { display: none; }
+  body.options-detached #panel,
+  body.options-detached #bubble,
+  body.options-detached #version,
+  body.options-detached #callHint { display: none; }
   #callHint { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
               padding: 6px 10px; background: rgba(20,20,20,0.82); border-radius: 6px;
               font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.4s;
@@ -28,6 +32,8 @@
   #panel.hidden { padding: 0; background: none; overflow: visible; width: auto; }
   #panel.hidden #toggle { margin: 0; float: none; display: block; background: rgba(20,20,20,0.82);
                           color: #eee; border: 1px solid rgba(255,255,255,0.3); border-radius: 6px; }
+  body.options-window #panel { inset: 0; width: auto; max-height: none; border-radius: 0; background: #141414; }
+  body.options-window #toggle, body.options-window #xrBtn { display: none; }
   h3 { margin: 6px 0 4px; font-size: 12px; text-transform: uppercase; opacity: 0.7; }
   button, input[type=file] { font: inherit; }
   .row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
@@ -51,13 +57,15 @@
   .err { color: #ff8080; font: 11px/1.3 monospace; white-space: pre-wrap; margin: 2px 0 4px; }
   #status, .note { opacity: 0.7; font-size: 12px; }
   .note { list-style: none; margin-top: 6px; }
-  body.drag #out { outline: 4px dashed #8cf; outline-offset: -4px; }
+  body.drag:not(.options-detached) #out { outline: 4px dashed #8cf; outline-offset: -4px; }
 </style>
 </head>
 <body>
 <canvas id="out"></canvas>
 <div id="panel">
   <button id="toggle" title="Show/hide panel (H)">–</button>
+  <div class="row"><button id="detachOptions">Detach options</button></div>
+  <div id="optionsStatus" class="note" role="status"></div>
   <h3>Input</h3>
   <div class="row"><button id="camBtn" aria-pressed="false" title="Webcam video stays on your device. Click to turn the webcam on or off.">Webcam</button><select id="camSel" hidden></select></div>
   <div class="row">

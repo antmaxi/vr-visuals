@@ -47,6 +47,8 @@ If you have several cameras, a dropdown next to **Webcam** lets you pick one. Th
 
 **Call mode** (for Zoom / Meet via OBS): tick **call mode** and pick 1280×720 or 1920×1080. The picture locks to that size, the UI hides, and the window letterboxes with black. In OBS, capture the browser window (or add a Browser Source to `http://localhost:8000/?call=1`, or `?call=1080`), crop to the 16:9 picture if needed, then **Start Virtual Camera** and choose **OBS Virtual Camera** in Zoom or Meet. Press **H** to bring the panel back while staying in call mode; **Esc** exits call mode.
 
+**Separate options window for OBS:** Click **Detach options**, move **VR Visuals Options** to your second monitor, then put the original browser window in fullscreen. In OBS, use **Window Capture** and select **VR Visuals Harness**. Check the OBS preview while moving a slider in the options window. Changes apply live to the same video. Closing the options window keeps the video clear and preserves your settings. With the video window focused, press **H** to reopen or focus the options. Depending on the browser, you may need to move a reopened window back to your second monitor. Click **Reattach options** to bring the panel back over the video. If the window is blocked, allow pop-ups for the site.
+
 Saving an effect file updates the page within about a second. Compile errors appear next to the effect's name, with line numbers from your file; that effect is skipped and the rest keep running.
 
 ## Add an effect
@@ -117,6 +119,8 @@ git push                                   # 5. share it (if rejected: git pull,
 ## On the Quest (headset mode)
 
 The headset's cameras can only be used on a secure page, so open the **GitHub Pages URL** in the Quest Browser. For your own laptop's server, connect the Quest by USB with developer mode on, run `adb reverse tcp:8000 tcp:8000`, and open `http://localhost:8000` on the Quest.
+
+If the options window is detached, click **Reattach options** before entering VR.
 
 1. Allow camera access: in the Quest Browser's settings/permissions, allow **Headset cameras** (otherwise only the avatar camera is offered).
 2. Tap **Webcam**, allow access, and pick the passthrough camera (e.g. "camera 1 ... facing back") in the dropdown that appears.

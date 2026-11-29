@@ -4,7 +4,8 @@
 const POLL_MS = 1000;
 const MAX_DIM = 1920;          // cap on render-target size (longest side, in pixels)
 
-const $ = (id) => document.getElementById(id);
+const panel = document.getElementById('panel');
+const $ = (id) => document.getElementById(id) || panel.ownerDocument.getElementById(id);
 const canvas = $('out');
 const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
 if (!gl) document.body.innerHTML = '<p style="color:#fff;padding:20px">WebGL2 is not available in this browser.</p>';
@@ -604,6 +605,7 @@ function toggleBubble(anchor, text, meta) {
   bubble.hidden = false;
   const r = anchor.getBoundingClientRect();
   const b = bubble.getBoundingClientRect();
+  const { innerWidth, innerHeight } = bubble.ownerDocument.defaultView;
   const top = r.bottom + 4 + b.height > innerHeight ? r.top - 4 - b.height : r.bottom + 4;
   bubble.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
   bubble.style.top = Math.max(8, top) + 'px';
@@ -619,10 +621,11 @@ function clickableName(text, onclick) {
   return s;
 }
 
-window.addEventListener('pointerdown', (ev) => {
+function dismissBubbleOnOutsideClick(ev) {
   if (!bubble.hidden && !bubble.contains(ev.target) && ev.target !== bubbleAnchor) hideBubble();
-});
-$('panel').addEventListener('scroll', hideBubble);
+}
+window.addEventListener('pointerdown', dismissBubbleOnOutsideClick);
+panel.addEventListener('scroll', hideBubble);
 
 function renderPanel() {
   hideBubble();
@@ -790,6 +793,76 @@ $('swapEyes').onchange = (ev) => savePref('swapEyes', ev.target.checked ? '1' : 
 $('camSel').onchange = (ev) => { savePref('camId', ev.target.value); useWebcam(ev.target.value); };
 $('fileIn').onchange = (ev) => { const f = ev.target.files[0]; if (f) useVideoFile(f); };
 
+// Move the live controls between documents so their event handlers and values stay intact.
+const detachOptionsButton = $('detachOptions');
+const optionsStatus = $('optionsStatus');
+let optionsWindow = null;
+let optionsPosition = '';
+
+function parkOptions() {
+  const popup = optionsWindow;
+  optionsWindow = null;
+  if (!popup.closed) {
+    const { screenX, screenY } = popup;
+    // Browsers can hide window coordinates. Let the browser place the popup in that case.
+    optionsPosition = screenX || screenY ? `,left=${screenX},top=${screenY}` : '';
+  }
+  hideBubble();
+  canvas.after(panel, bubble);
+}
+
+function closeOptions() {
+  const popup = optionsWindow;
+  if (!popup) return;
+  parkOptions();
+  if (!popup.closed) popup.close();
+}
+
+function openOptions() {
+  if (optionsWindow && !optionsWindow.closed) {
+    optionsWindow.focus();
+    return;
+  }
+  if (optionsWindow) parkOptions();
+  const popup = window.open('', '_blank', 'popup,width=380,height=820' + optionsPosition);
+  if (!popup || popup.toolbar.visible) {
+    if (popup) popup.close();
+    optionsStatus.textContent = 'Allow pop-ups in your browser to open a separate options window.';
+    return;
+  }
+
+  const doc = popup.document;
+  doc.title = 'VR Visuals Options';
+  doc.documentElement.lang = document.documentElement.lang;
+  doc.head.append($('harnessStyle').cloneNode(true));
+  doc.body.classList.add('options-window');
+  hideBubble();
+  $('callHint').hidden = true;
+  optionsStatus.textContent = '';
+  detachOptionsButton.textContent = 'Reattach options';
+  document.body.classList.add('options-detached');
+  panel.classList.remove('hidden');
+  doc.body.append(panel, bubble);
+  optionsWindow = popup;
+  popup.addEventListener('pointerdown', dismissBubbleOnOutsideClick);
+  popup.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') hideBubble(); });
+  popup.addEventListener('dragover', (ev) => ev.preventDefault());
+  popup.addEventListener('drop', dropVideo);
+  popup.addEventListener('pagehide', () => {
+    if (optionsWindow === popup) parkOptions();
+  }, { once: true });
+  popup.focus();
+}
+
+detachOptionsButton.onclick = () => {
+  if (detachOptionsButton.ownerDocument === document) { openOptions(); return; }
+  closeOptions();
+  document.body.classList.remove('options-detached');
+  if (callMode) document.body.classList.add('show-ui');
+  detachOptionsButton.textContent = 'Detach options';
+};
+window.addEventListener('pagehide', closeOptions);
+
 // Call mode: fixed 16:9 output + hidden chrome for OBS Virtual Camera / Window Capture.
 const CALL_SIZES = { '720': [1280, 720], '1080': [1920, 1080] };
 let callMode = false;
@@ -817,8 +890,8 @@ function setCallMode(on) {
   document.body.classList.remove('show-ui');
   hideBubble();
   if (callMode) {
-    $('panel').classList.remove('hidden'); // visibility is CSS via body.call-mode
-    showCallHint();
+    panel.classList.remove('hidden'); // visibility is CSS via body.call-mode
+    if (!document.body.classList.contains('options-detached')) showCallHint();
   } else {
     $('callHint').hidden = true;
     $('callHint').classList.remove('show');
@@ -829,7 +902,7 @@ $('callMode').onchange = (ev) => setCallMode(ev.target.checked);
 $('toggle').onclick = () => {
   hideBubble();
   if (callMode) document.body.classList.toggle('show-ui');
-  else $('panel').classList.toggle('hidden');
+  else panel.classList.toggle('hidden');
 };
 window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') {
@@ -838,26 +911,24 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (ev.key === 'h' || ev.key === 'H') {
+    if (document.body.classList.contains('options-detached')) {
+      if (!ev.repeat && !ev.ctrlKey && !ev.metaKey && !ev.altKey) openOptions();
+      return;
+    }
     hideBubble();
     if (callMode) document.body.classList.toggle('show-ui');
-    else $('panel').classList.toggle('hidden');
+    else panel.classList.toggle('hidden');
   }
 });
-{
-  const q = new URLSearchParams(location.search).get('call');
-  if (q !== null) {
-    if (q === '1080' || q === '720') { callSizeKey = q; $('callSize').value = q; savePref('callSize', q); }
-    setCallMode(true);
-  }
-}
 window.addEventListener('dragover', (ev) => { ev.preventDefault(); document.body.classList.add('drag'); });
 window.addEventListener('dragleave', () => document.body.classList.remove('drag'));
-window.addEventListener('drop', (ev) => {
+function dropVideo(ev) {
   ev.preventDefault();
   document.body.classList.remove('drag');
   const f = [...ev.dataTransfer.files].find((x) => x.type.startsWith('video/')) || ev.dataTransfer.files[0];
   if (f) useVideoFile(f);
-});
+}
+window.addEventListener('drop', dropVideo);
 
 // ============================================================================
 // Render loop
@@ -1215,6 +1286,11 @@ function renderChain(time, lane = 0) {
 
 if (gl) {
   initGL();
+  const q = new URLSearchParams(location.search).get('call');
+  if (q !== null) {
+    if (q === '1080' || q === '720') { callSizeKey = q; $('callSize').value = q; savePref('callSize', q); }
+    setCallMode(true);
+  }
   poll();
   setInterval(poll, POLL_MS);
   requestAnimationFrame(frame);
