@@ -41,6 +41,7 @@ const SCAN_STEPS = [-1, -2, 0, 1, 2, 3, 4, 5, -2, 6, 7, 8, 9, 10, 11];
                               // -1 = whole frame (large nearby faces), -2 = pose, 0..11 = tiles
 const POSE_W = 320, POSE_H = 180;  // pose runs on this downscaled copy of the whole frame
 const SHIFT_W = 48, SHIFT_H = 27, SHIFT_MAX = 4;  // image pan, in these pixels
+const SHIFT_COST = 3;        // RGB sum error per sample per pixel of shift, to ignore weak matches
 const BUSY_FRACTION = 0.25;   // detection may block the main thread at most this much of the time
 const MIN_GAP_MS = 30;        // ... and runs at most about 30 times a second
 const NO_CALLBACKS_MS = 300;  // no new-frame callbacks for this long (some headsets): don't wait for them
@@ -318,16 +319,23 @@ function followImage(lane, tracks, src) {
   const prev = prevShift[lane];
   prevShift[lane] = luma;
   if (!prev || !tracks.length) return;
-  let best = Infinity, bx = 0, by = 0;
   const x0 = SHIFT_MAX, x1 = SHIFT_W - SHIFT_MAX, y0 = SHIFT_MAX, y1 = SHIFT_H - SHIFT_MAX;
+  const shiftCost = SHIFT_COST * (x1 - x0) * (y1 - y0);
+  let best = Infinity, bestDistance = Infinity, bx = 0, by = 0;
   for (let dy = -SHIFT_MAX; dy <= SHIFT_MAX; dy++) {
     for (let dx = -SHIFT_MAX; dx <= SHIFT_MAX; dx++) {
-      let s = 0;
+      const distance = Math.abs(dx) + Math.abs(dy);
+      let s = shiftCost * distance;
       for (let y = y0; y < y1; y++) {
         const row = y * SHIFT_W, prow = (y - dy) * SHIFT_W - dx;
         for (let x = x0; x < x1; x++) s += Math.abs(luma[row + x] - prev[prow + x]);
       }
-      if (s < best) { best = s; bx = dx; by = dy; }
+      if (s < best || (s === best && distance < bestDistance)) {
+        best = s;
+        bestDistance = distance;
+        bx = dx;
+        by = dy;
+      }
     }
   }
   if (!bx && !by) return;
@@ -371,9 +379,10 @@ function updateHeads(lane, src, now) {
   headLastStep[lane] = now;
   const tracks = headTracks[lane];
   const count = lanes[lane].frames.count;
-  if (count !== laneFrame[lane]) { laneFrame[lane] = count; laneFrameAt[lane] = now; laneFresh[lane] = true; }
+  const newFrame = count !== laneFrame[lane];
+  if (newFrame) { laneFrame[lane] = count; laneFrameAt[lane] = now; laneFresh[lane] = true; }
   followHeadset(lane, tracks, src);
-  if (laneFresh[lane] && !xrSession) followImage(lane, tracks, src);
+  if (newFrame && !xrSession) followImage(lane, tracks, src);
 
   const fresh = laneFresh[lane] || now - laneFrameAt[lane] > NO_CALLBACKS_MS;
   if (detectorState === 'ready' && fresh && now >= nextCallAt && (lane === nextLane || !stereoOn)) {
