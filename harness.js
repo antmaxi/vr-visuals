@@ -36,20 +36,34 @@ const video = lanes[0].video;
 let camStream = null;            // lane 0 camera stream
 let stereoOn = false;            // lane 1 (right camera) is running
 let stereoInfo = 'off';
+let webcamRequest = null;        // also set while waiting for camera permission
+let stereoRequest = null;
 
 function stopCamera() {
-  if (camStream) camStream.getTracks().forEach((t) => t.stop());
+  if (camStream) {
+    camStream.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
+  }
   camStream = null;
   lanes[0].stream = null;
 }
 
 function stopStereo(info = 'off') {
+  stereoRequest = null;
   const l = lanes[1];
   if (l.stream) l.stream.getTracks().forEach((t) => t.stop());
   l.stream = null;
   l.video.srcObject = null;
   stereoOn = false;
   stereoInfo = info;
+}
+
+function turnOffWebcam(stereoStatus) {
+  webcamRequest = null;
+  stopCamera();
+  stopStereo(stereoStatus);
+  $('camBtn').setAttribute('aria-pressed', 'false');
+  $('camSel').hidden = true;
 }
 
 async function videoInputs() {
@@ -62,31 +76,40 @@ async function videoInputs() {
 // use the eye check in VR (A/X button) and "swap eyes" if it is the other way round.
 // Without two back-facing cameras: the current camera plus the next one.
 async function startStereo() {
-  stopStereo();
   if (!camStream) { stopStereo('off - start the webcam first'); return; }
-  const cams = await videoInputs();
-  const back = cams.filter((d) => /back/i.test(d.label))
-    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  let [left, right] = back;
-  const current = camStream.getVideoTracks()[0].getSettings().deviceId;
-  if (left && right) {
-    if (current !== left.deviceId) await useWebcam(left.deviceId, true);
-  } else {
-    left = cams.find((d) => d.deviceId === current);
-    right = cams.find((d) => d.deviceId !== current);
-  }
-  if (!right) { stopStereo('off - only one camera found'); setStatus('Stereo ' + stereoInfo); return; }
+  stopStereo();
+  const request = stereoRequest = Symbol();
   try {
+    const cams = await videoInputs();
+    if (stereoRequest !== request) return;
+    const back = cams.filter((d) => /back/i.test(d.label))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+    let [left, right] = back;
+    const current = camStream.getVideoTracks()[0].getSettings().deviceId;
+    if (left && right) {
+      if (current !== left.deviceId) await useWebcam(left.deviceId, true);
+    } else {
+      left = cams.find((d) => d.deviceId === current);
+      right = cams.find((d) => d.deviceId !== current);
+    }
+    if (stereoRequest !== request) return;
+    if (!right) { stopStereo('off - only one camera found'); setStatus('Stereo ' + stereoInfo); return; }
     const s = await navigator.mediaDevices.getUserMedia({
       video: { deviceId: { exact: right.deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    if (stereoRequest !== request) {
+      s.getTracks().forEach((t) => t.stop());
+      return;
+    }
     lanes[1].stream = s;
     lanes[1].video.srcObject = s;
     await lanes[1].video.play();
+    if (stereoRequest !== request) return;
     stereoOn = true;
     lanes[0].label = (left && left.label) || 'camera A';
     lanes[1].label = right.label || 'camera B';
     stereoInfo = `on (L: ${lanes[0].label}, R: ${lanes[1].label})`;
   } catch (e) {
+    if (stereoRequest !== request) return;
     stopStereo('off - right camera failed: ' + e.message);
   }
   setStatus('Stereo ' + stereoInfo);
@@ -101,42 +124,57 @@ function savePref(key, value) { try { localStorage.setItem(key, value); } catch 
 async function useWebcam(deviceId, fromStereo = false) {
   const wanted = deviceId || loadPref('camId');
   const anyCam = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  const request = webcamRequest = Symbol();
+  stopCamera();
+  if (!fromStereo) {
+    stopStereo();
+    setStatus('Asking for webcam access…');
+  }
+  $('camBtn').setAttribute('aria-pressed', 'true');
   try {
-    stopCamera();
+    let stream;
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         video: wanted ? { ...anyCam, height: { ideal: 960 }, deviceId: { exact: wanted } } : anyCam, audio: false });
     } catch (e) {
+      if (webcamRequest !== request) return;
       if (!wanted) throw e;  // remembered camera is gone: fall back to the default one
-      camStream = await navigator.mediaDevices.getUserMedia({ video: anyCam, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: anyCam, audio: false });
     }
+    if (webcamRequest !== request) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    camStream = stream;
     lanes[0].stream = camStream;
     video.removeAttribute('src');
     video.srcObject = camStream;
     await video.play();
-    const label = camStream.getVideoTracks()[0].label;
+    if (webcamRequest !== request) return;
+    const label = stream.getVideoTracks()[0].label;
     setStatus('Webcam' + (label ? ': ' + label : ''));
-    await fillCameraList();
-    if (!fromStereo && $('stereo').checked) await startStereo();
+    await fillCameraList(request);
+    if (webcamRequest === request && !fromStereo && $('stereo').checked) await startStereo();
   } catch (e) {
+    if (webcamRequest !== request) return;
+    turnOffWebcam();
     setStatus('Webcam failed: ' + e.message);
   }
 }
 
 // Camera labels are only available after permission, so fill the picker after the first start.
-async function fillCameraList() {
+async function fillCameraList(request) {
   const sel = $('camSel');
   const cams = await videoInputs();
-  const current = camStream && camStream.getVideoTracks()[0].getSettings().deviceId;
+  if (webcamRequest !== request) return;
+  const current = camStream.getVideoTracks()[0].getSettings().deviceId;
   sel.textContent = '';
   cams.forEach((d, i) => sel.add(new Option(d.label || `camera ${i + 1}`, d.deviceId, false, d.deviceId === current)));
   sel.hidden = cams.length < 2;
 }
 
 async function useVideoFile(file) {
-  stopCamera();
-  stopStereo('off (video file: mono only)');
-  video.srcObject = null;
+  turnOffWebcam('off (video file: mono only)');
   if (video.src) URL.revokeObjectURL(video.src);
   video.src = URL.createObjectURL(file);
   try { await video.play(); setStatus('Video: ' + file.name); }
@@ -734,13 +772,14 @@ autoBox.onchange = () => { effIntSlider.disabled = autoBox.checked; prevLuma = n
 autoBox.checked = true;               // auto intensity is on when the page opens
 effIntSlider.disabled = true;
 
-$('camBtn').onclick = () => useWebcam();
+$('camBtn').onclick = () => {
+  if (!webcamRequest) return useWebcam();
+  turnOffWebcam();
+  setStatus('Webcam off');
+};
 // Ask for the webcam as soon as the page opens; if refused, the status line says so and the
 // Webcam button / video file input still work.
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  setStatus('Asking for webcam access…');
-  useWebcam();
-}
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) useWebcam();
 $('stereo').checked = loadPref('stereo') === '1';
 $('swapEyes').checked = loadPref('swapEyes') === '1';
 $('stereo').onchange = (ev) => {
